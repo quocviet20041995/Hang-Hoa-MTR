@@ -2752,7 +2752,7 @@ const REPORT_PROMPT = "# VAI TRÒ & NGUYÊN TẮC BẮT BUỘC\nBạn là \"Phar
       bottom: '<details id="cutWrap" open hidden><summary id="cutSum" style="font-weight:600;cursor:pointer"></summary><div class="tablewrap" style="max-height:300px;margin-top:8px"><table><thead><tr><th>Shop</th><th>Sản phẩm</th><th>ĐVT</th><th class="n">SL</th><th>Ghi chú</th></tr></thead><tbody id="cutBody"></tbody></table></div></details>' +
         '<details id="rmWrap" hidden><summary id="rmSum"></summary><div class="rmbar"><span class="seg" id="rmSeg"></span><span class="rmacts"><button type="button" class="btn sm" id="rmKeep" disabled>Vẫn đặt các mã đã chọn</button><span class="note" id="rmKeptNote"></span></span></div><div class="tablewrap" style="max-height:300px;margin-top:8px"><table><thead><tr><th class="pkchk"><input type="checkbox" id="rmAll" aria-label="Chọn tất cả"></th><th>Shop</th><th>Sản phẩm</th><th class="n">SL</th><th>Lý do loại</th></tr></thead><tbody id="rmBody"></tbody></table></div></details>' },
     expiry: { needStock: true, title: 'Cận date', desc: 'Nhập file Báo cáo KPI cận date (CSV xuất từ hệ thống). Tool báo cáo tiến độ KPI cận date theo shop và gợi ý chuyển các lô Tính KPI còn lại sang shop bán nhanh hơn (theo tồn kho xoay vòng), ưu tiên cùng tỉnh.',
-      slots: [{ k: 'expiry', label: 'Chọn file cận date', hint: 'File Báo cáo KPI cận date theo sản phẩm (.csv): Mã shop, Tên shop, Mã sản phẩm, Tên sản phẩm, Barcode cận date, Hạn sử dụng, Giá bán L1, ĐVT, KPI, Chỉ tiêu, Thực hiện, Còn lại.' }],
+      slots: [{ k: 'expiry', label: 'Chọn file cận date', multiple: true, hint: 'Nhận 1 file tổng cả khu vực hoặc nhiều file riêng từng shop (mỗi shop 1 file, chọn nhiều file cùng lúc; nạp thêm sau cũng được – shop nào có file mới thì thay file cũ của shop đó). File Báo cáo KPI cận date theo sản phẩm (.csv): Mã shop, Tên shop, Mã sản phẩm, Tên sản phẩm, Barcode cận date, Hạn sử dụng, Giá bán L1, ĐVT, KPI, Chỉ tiêu, Thực hiện, Còn lại.' }],
       params: '<label class="check wide"><input type="checkbox" id="eKpiOnly" checked><span>Chỉ gợi ý chuyển các lô Tính KPI<br><span class="note">Bỏ chọn để gợi ý cả lô Không KPI.</span></span></label><label>Chừa lại số ngày trước hạn<input type="number" id="eBuf" value="7" min="0" step="1"></label><label>Số shop nhận tối đa mỗi dòng<select id="eMax"><option value="1">1</option><option value="2" selected>2</option></select></label><input type="hidden" id="eClear" value="60">',
       heads: ['Shop cận date', 'Sản phẩm', 'Hạn dùng', 'Còn lại', 'Tồn tại shop', 'Bán 30N tại shop', 'Chuyển sang (bán 30N · có sẵn)', 'Trạng thái'], shopFilter: true, btn: 'Tải báo cáo cận date (Excel)',
       extra: '<button class="btn ghost" id="bx-expiry-list" type="button">Danh sách KPI theo shop (Excel)</button><button class="btn ghost" id="bx-expiry-img" type="button">Xuất báo cáo (hình ảnh)</button>', top: '<div id="kpiBox"></div><div class="note" id="sumExpiry"></div>' },
@@ -2933,7 +2933,14 @@ const REPORT_PROMPT = "# VAI TRÒ & NGUYÊN TẮC BẮT BUỘC\nBạn là \"Phar
     if (!at.rows.length) { state.surveys[k] = null; setSt(k, 'Không có dòng nào khớp shop trong file tồn kho' + (at.unmatched ? ' (' + at.unmatched + ' dòng sai tên hoặc mã shop)' : '') + '.', 'bad'); return; }
     at.month = p.month || ''; at.kpiFile = !!p.kpiFile;
     state.surveys[k] = at;
-    setSt(k, p.name + ': ' + at.rows.length + ' dòng hợp lệ' + (p.kpiFile ? ' (' + at.rows.filter((r) => r.kpi).length + ' dòng Tính KPI)' : '') + (at.unmatched ? ', bỏ ' + at.unmatched + ' dòng vì shop không có trong file tồn kho' : '') + '.', at.unmatched ? 'bad' : 'ok');
+    let extra = '', miss = [];
+    if (k === 'expiry' && p.multi && p.parts) {
+      const has = new Set(at.rows.map((r) => shopNo(r.shop)));
+      miss = state.shops.filter((x) => !has.has(shopNo(x)));
+      extra = '\n' + p.parts.map((x) => '· ' + x.name + ' → shop ' + x.shops.join(', ') + ' (' + x.n + ' dòng)').join('\n') + (miss.length ? '\n⚠ Chưa có file cận date của ' + miss.length + ' shop: ' + miss.map(shopNo).join(', ') : state.shops.length ? '\n✓ Đủ ' + state.shops.length + '/' + state.shops.length + ' shop' : '');
+    }
+    if (k === 'expiry' && p.warn && p.warn.length) extra += '\n⚠ Bỏ qua: ' + p.warn.join('\n⚠ Bỏ qua: ');
+    setSt(k, p.name + ': ' + at.rows.length + ' dòng hợp lệ' + (p.kpiFile ? ' (' + at.rows.filter((r) => r.kpi).length + ' dòng Tính KPI)' : '') + (at.unmatched ? ', bỏ ' + at.unmatched + ' dòng vì shop không có trong file tồn kho' : '') + '.' + extra, at.unmatched ? 'bad' : miss.length || (p.warn && p.warn.length) ? 'warn' : 'ok');
   }
   /* ---------- sửa giúp file shop: trả lại đúng form, ô đã sửa ghi nhật ký ở sheet riêng ---------- */
   const prodOfLog = (f, l) => { const it = f.all.find((a) => a.sheet === l.sheet && a.line === l.line); if (!it) return ''; const r = it.raw; return ((r.code ? r.code + ' - ' : '') + r.name).trim(); };
@@ -3068,6 +3075,62 @@ const REPORT_PROMPT = "# VAI TRÒ & NGUYÊN TẮC BẮT BUỘC\nBạn là \"Phar
       fs.some((f) => f.err) ? 'bad' : fs.length ? 'ok' : '');
     const c = document.querySelector('[data-clear="newsku"]'); if (c) c.hidden = !fs.length;
   }
+  /* ---------- cận date: 1 file tổng hoặc nhiều file riêng từng shop (mỗi shop 1 file) ----------
+     Mỗi file đọc thành 1 phần; mỗi shop lấy dữ liệu ở phần mới nhất (theo ngày trên tên file) có shop đó.
+     Nạp thêm file riêng: gộp với các file đã lưu, shop trùng thì file mới thay file cũ; nạp file tổng (từ 2 shop trở lên) thì thay toàn bộ. */
+  state.expParts = [];
+  const expShopFix = (aoas, fname) => { // file riêng từng shop không có cột Mã shop: lấy mã shop trên tên file
+    const m = String(fname || '').match(/(?:^|[^\d])(8\d{4})(?!\d)/); if (!m) return aoas;
+    return aoas.map((a) => { const hi = a.slice(0, 20).findIndex((r) => (r || []).map(norm).includes('mã sản phẩm'));
+      if (hi < 0 || a[hi].map(norm).includes('mã shop')) return a;
+      const b = a.map((r, i) => (i < hi ? r : i === hi ? ['Mã shop'].concat(r) : r && r.some((c) => c != null && String(c).trim() !== '') ? [m[1]].concat(r) : r)); b.sheetName = a.sheetName; return b; });
+  };
+  async function loadExpiryFiles(files, restore) {
+    const nn = (x) => String(x || '').normalize('NFC').trim().toLowerCase();
+    const parts = [], errs = [];
+    for (const f of files) {
+      let aoas; try { aoas = await readAoas(f); } catch (e) { errs.push(f.name + ': không mở được file (' + e.message + ')'); continue; }
+      if (files.length === 1 && !restore && parseKpiShopSum(aoas)) { state.__toKpiSum = f; return; } // chọn nhầm file % HT ở ô cận date: tự đưa sang ô % HT
+      if (files.length > 1 && parseKpiShopSum(aoas) && !parseAny('expiry', aoas, '').rows) { errs.push(f.name + ': là file % HT KPI theo shop, nạp ở ô % HT KPI'); continue; }
+      const p = parseAny('expiry', expShopFix(aoas, f.name), '');
+      if (p.error) { errs.push(f.name + ': ' + p.error); continue; }
+      if (!p.rows.length) { errs.push(f.name + ': không có dòng cận date nào'); continue; }
+      const mon = new Map(); (p.months || []).forEach((x) => mon.set(x[0], x[1]));
+      parts.push({ name: f.name, size: f.size || 0, lastModified: f.lastModified || 0, date: fileDate(f.name, f.lastModified), rows: p.rows, month: p.month || '', mon, shops: [...new Set(p.rows.map((r) => String(r.shop).trim()))], file: f });
+    }
+    let all;
+    if (restore || !parts.length) all = restore ? parts : state.expParts.slice();
+    else if (parts.some((x) => x.shops.length > 1)) all = parts; // có file tổng: thay toàn bộ
+    else {
+      const newMon = parts[0].month, names = new Set(parts.map((x) => nn(x.name)));
+      all = state.expParts.filter((x) => !names.has(nn(x.name)) && !(newMon && x.month && x.month !== newMon)).concat(parts); // bỏ file cùng tên và file khác tháng
+    }
+    // mỗi shop lấy ở phần mới nhất có shop đó
+    const t = (x) => (x.date ? x.date.getTime() : x.lastModified || 0);
+    all.sort((a, b) => t(a) - t(b) || (a.shops.length > 1 ? -1 : 0) - (b.shops.length > 1 ? -1 : 0));
+    const owner = new Map(); all.forEach((x, i) => x.shops.forEach((sh) => owner.set(sh, i)));
+    all = all.filter((x, i) => x.shops.some((sh) => owner.get(sh) === i));
+    const own = new Map(); all.forEach((x, i) => x.shops.forEach((sh) => { if (owner.has(sh)) own.set(sh, x); }));
+    state.expParts = all;
+    if (!all.length) {
+      state.parsed.expiry = errs.length ? (state.parsed.expiry && !state.parsed.expiry.err && !restore ? Object.assign({}, state.parsed.expiry, { warn: errs }) : { err: errs.join('\n') }) : null;
+      return;
+    }
+    const rows = [], mc = new Map();
+    all.forEach((x) => { x.rows.forEach((r) => { if (own.get(String(r.shop).trim()) === x) rows.push(r); }); x.mon.forEach((n, k) => mc.set(k, (mc.get(k) || 0) + n)); });
+    const dates = all.map((x) => x.date).filter(Boolean), oldest = dates.length ? new Date(Math.min(...dates.map((d) => d.getTime()))) : null;
+    const total = all.length === 1 && all[0].shops.length > 1;
+    state.parsed.expiry = { rows, name: all.length === 1 ? all[0].name : all.length + ' file cận date', date: oldest, month: pickMonth(mc), kpiFile: true, warn: errs,
+      multi: !total, parts: all.map((x) => ({ name: x.name, date: x.date, shops: x.shops.filter((sh) => own.get(sh) === x), n: x.rows.filter((r) => own.get(String(r.shop).trim()) === x).length })) };
+    if (!restore && parts.length) { // lưu đúng các file đang dùng, mở lại tool tự nạp
+      try {
+        const old = new Map((state.svFiles.expiry || []).map((r) => [nn(r.name), r]));
+        state.svFiles.expiry = await Promise.all(all.map(async (x) => old.get(nn(x.name)) && !parts.includes(x) ? old.get(nn(x.name)) : { name: x.name, size: x.size, lastModified: x.lastModified, buf: await x.file.arrayBuffer(), at: Date.now() }));
+        await saveSv('expiry');
+      } catch (e) { /* trình duyệt chặn bộ nhớ: bỏ qua */ }
+      if (window.__mtrStaleCards) window.__mtrStaleCards();
+    }
+  }
   async function loadSurvey(k, files, restore) {
     if (!restore && k !== 'kpisum' && k !== 'expiry') rememberFiles(k, files); // cận date / % HT: lưu sau khi biết đúng loại file
     if (k === 'newsku') return loadHckd(files);
@@ -3120,8 +3183,7 @@ const REPORT_PROMPT = "# VAI TRÒ & NGUYÊN TẮC BẮT BUỘC\nBạn là \"Phar
           }
           syncKpiSum(); refreshAll(); return;
         }
-        if (k === 'expiry') { const f0 = files[0], a0 = await readAoas(f0); if (parseKpiShopSum(a0)) { return loadSurvey('kpisum', [f0], restore); } // chọn nhầm file % HT ở ô cận date: tự đưa sang ô % HT
-          if (!restore) rememberFiles('expiry', [f0]); const p = parseAny(k, a0, ''); state.parsed[k] = p.error ? { err: p.error } : { rows: p.rows, name: f0.name, date: fileDate(f0.name, f0.lastModified), month: p.month || '', kpiFile: !!p.kpiFile };
+        if (k === 'expiry') { await loadExpiryFiles(files, restore); if (state.__toKpiSum) { const f0 = state.__toKpiSum; state.__toKpiSum = null; return loadSurvey('kpisum', [f0], restore); }
         } else {
         const f = files[0], p = parseAny(k, await readAoas(f), '');
         state.parsed[k] = p.error ? { err: p.error } : { rows: p.rows, name: f.name, month: p.month || '', kpiFile: !!p.kpiFile };
@@ -3132,7 +3194,7 @@ const REPORT_PROMPT = "# VAI TRÒ & NGUYÊN TẮC BẮT BUỘC\nBạn là \"Phar
   }
   document.querySelectorAll('input[data-k]').forEach((inp) => inp.addEventListener('change', () => { if (inp.files.length) loadSurvey(inp.dataset.k, [...inp.files]); inp.value = ''; }));
   document.querySelectorAll('[data-clear]').forEach((b) => b.addEventListener('click', () => {
-    const k = b.dataset.clear; state.svFiles[k] = []; saveSv(k); if (window.__mtrStaleCards) setTimeout(window.__mtrStaleCards, 0); if (k === 'newsku') { state.hckdFiles = []; syncHckd(); refreshAll(); return; } state.parsed[k] = null; if (k === 'order') state.orderFiles = []; reattach(k); refreshAll();
+    const k = b.dataset.clear; state.svFiles[k] = []; saveSv(k); if (window.__mtrStaleCards) setTimeout(window.__mtrStaleCards, 0); if (k === 'newsku') { state.hckdFiles = []; syncHckd(); refreshAll(); return; } state.parsed[k] = null; if (k === 'order') state.orderFiles = []; if (k === 'expiry') state.expParts = []; reattach(k); refreshAll();
   }));
   document.querySelectorAll('[data-tpl]').forEach((b) => b.addEventListener('click', () => downloadTemplate(b.dataset.tpl)));
 
@@ -4589,7 +4651,7 @@ const REPORT_PROMPT = "# VAI TRÒ & NGUYÊN TẮC BẮT BUỘC\nBạn là \"Phar
         if (src) new MutationObserver(sync).observe(src, { childList: true, characterData: true, subtree: true, attributes: true }); sync();
         ['dragenter', 'dragover'].forEach((ev) => cm.addEventListener(ev, (e) => { e.preventDefault(); cm.classList.add('over'); }));
         ['dragleave', 'drop'].forEach((ev) => cm.addEventListener(ev, (e) => { e.preventDefault(); if (ev === 'dragleave' && cm.contains(e.relatedTarget)) return; cm.classList.remove('over'); }));
-        cm.addEventListener('drop', (e) => { const fs = e.dataTransfer && e.dataTransfer.files; if (!fs || !fs.length || !inp) return; try { const dt = new DataTransfer(); dt.items.add(fs[0]); inp.files = dt.files; inp.dispatchEvent(new Event('change', { bubbles: true })); } catch (er) { /* bỏ qua */ } });
+        cm.addEventListener('drop', (e) => { const fs = e.dataTransfer && e.dataTransfer.files; if (!fs || !fs.length || !inp) return; try { const dt = new DataTransfer(); [...fs].forEach((f) => dt.items.add(f)); inp.files = dt.files; inp.dispatchEvent(new Event('change', { bubbles: true })); } catch (er) { /* bỏ qua */ } });
             };
       mkCd('order', 'ocd', 'CSV · loại mã cận date khỏi file đặt hàng · dùng chung với mục Cận date');
       mkCd('alloc', 'acd', 'CSV · loại mã cận date khỏi danh sách xin hàng · dùng chung với mục Cận date');
