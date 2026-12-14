@@ -1135,6 +1135,8 @@ function numV(v) {
   const n = parseFloat(s);
   return isFinite(n) ? n : NaN;
 }
+/** Ô số lượng: ô kiểu số giữ nguyên là số (không đổi thành chữ rồi đọc lại: "16.247" sẽ bị hiểu là 16 nghìn 247); ô chữ thì cắt khoảng trắng. */
+function qcell(v) { if (typeof v === 'number') return v; return v == null ? '' : String(v).trim(); }
 /** Giờ nộp -> số phút trong ngày; null nếu không có */
 function parseMinutes(v) {
   if (v == null || v === '') return null;
@@ -1252,7 +1254,7 @@ function parseOrderForm(sheets) {
     let n = 0;
     for (let i = h + 1; i < aoa.length; i++) {
       const r = aoa[i] || [];
-      const raw = { code: S(r, 'code').replace(/^'/, ''), name: S(r, 'name'), shopCode: S(r, 'shopCode'), shop: S(r, 'shop'), qty: S(r, 'qty'), unit: S(r, 'unit') };
+      const raw = { code: S(r, 'code').replace(/^'/, ''), name: S(r, 'name'), shopCode: S(r, 'shopCode'), shop: S(r, 'shop'), qty: idx.qty >= 0 ? qcell(r[idx.qty]) : '', unit: S(r, 'unit') };
       const note = S(r, 'note');
       if (norm(raw.name).startsWith('ví dụ') || norm(raw.code).startsWith('ghi chú')) continue;
       // dòng chỉ có sẵn mã/tên shop (form điền sẵn shop cho cả sheet) mà chưa có mã, tên, số lượng -> coi là dòng trống
@@ -1291,7 +1293,7 @@ function parseExpiryKpi(aoa) {
   const ix = { month: I('tháng/năm'), kpi: I('kpi'), shop: I('mã shop'), shopName: I('tên shop'), kho: I('tên kho'), code: I('mã sản phẩm'), name: I('tên sản phẩm'), lot: I('barcode cận date'),
     hsd: I('hạn sử dụng'), price: I('giá bán l1'), unit: I('đvt'), target: I('chỉ tiêu'), done: I('thực hiện'), left: I('còn lại') };
   const S = (r, k) => (ix[k] >= 0 && r[ix[k]] != null ? String(r[ix[k]]).trim() : '');
-  const N = (r, k) => { const v = numV(S(r, k)); return isFinite(v) ? v : 0; };
+  const N = (r, k) => { const v = numV(ix[k] >= 0 ? qcell(r[ix[k]]) : ''); return isFinite(v) ? v : 0; };
   const rows = [], monN = new Map();
   for (let i = h + 1; i < aoa.length; i++) {
     const r = aoa[i] || [];
@@ -3653,7 +3655,7 @@ const REPORT_PROMPT = "# VAI TRÒ & NGUYÊN TẮC BẮT BUỘC\nBạn là \"Phar
       let use = split ? aoas.filter((a) => formHeader(a) >= 0) : aoas.filter((a) => sheetType(String(a.sheetName || '')) && formHeader(a) >= 0), fallback = false;
       if (!use.length) { use = aoas.filter((a) => formHeader(a) >= 0).slice(0, 1); fallback = true; } // file không đặt tên sheet chuẩn: lấy sheet form đầu tiên là hàng thường
       if (!use.length) return { name, err: 'Không thấy sheet đúng form (cột Mã Sản Phẩm, Tên Sản Phẩm, Số Lượng Đặt Thêm)' };
-      const rows = [], notes = [];
+      const rows = [], notes = []; let fracN = 0, fracUp = 0;
       if (fallback) aoas.filter((a) => formHeader(a) >= 0 && !use.includes(a)).forEach((a) => { // sheet đúng form nhưng không đọc: báo rõ, không im lặng
         const h = formHeader(a), q = a[h].map(norm).findIndex((c) => FORM_COLS.qty.includes(c)), n = a.slice(h + 1).filter((r) => numV((r || [])[q]) > 0).length;
         if (n) notes.push({ at: String(a.sheetName || ''), text: 'Bỏ cả sheet (' + n + ' dòng có số lượng): tên sheet không phải HÀNG THƯỜNG / CẮT LIỀU nên không đọc', prod: '' }); });
@@ -3664,7 +3666,7 @@ const REPORT_PROMPT = "# VAI TRÒ & NGUYÊN TẮC BẮT BUỘC\nBạn là \"Phar
         for (let i = h + 1; i < a.length; i++) {
           const r = a[i] || []; let code = fixCode(S(r, 'code')), pname = S(r, 'name');
           const m = pname.match(/^\s*([A-Za-z]{0,2}\d{5,})\s*-\s*(.*)$/); if (m) { if (!code) code = fixCode(m[1]); pname = m[2].trim(); }
-          const sc = S(r, 'shopCode').replace(/\.0+$/, ''), sn = S(r, 'shop'); let qty = numV(S(r, 'qty'));
+          const sc = S(r, 'shopCode').replace(/\.0+$/, ''), sn = S(r, 'shop'); let qty = numV(idx.qty >= 0 ? qcell(r[idx.qty]) : ''), qRaw = qty;
           if (!code && !pname && !(qty > 0)) continue;
           if (norm(pname).startsWith('ví dụ') || norm(S(r, 'code')).startsWith('ghi chú')) continue;
           const at = a.sheetName + ' · dòng ' + (i + 1), prod = (code ? code + ' - ' : '') + pname;
@@ -3673,9 +3675,11 @@ const REPORT_PROMPT = "# VAI TRÒ & NGUYÊN TẮC BẮT BUỘC\nBạn là \"Phar
           if (!sc && !sn) { notes.push({ at, text: 'Bỏ: thiếu mã shop và tên shop', prod }); continue; }
           if (!pname) { pname = catName(code); if (pname) notes.push({ at, text: 'Thiếu tên, lấy theo danh mục', prod: code + ' - ' + pname, ok: true }); }
           if (!(qty > 0)) { notes.push({ at, text: 'Thiếu số lượng, điền 1', prod, ok: true }); qty = 1; }
+          if (qRaw > 0 && Math.abs(qRaw - Math.round(qRaw)) > 1e-6) { fracN++; fracUp += Math.ceil(qRaw - 1e-9) - qRaw; }
           rows.push({ code, name: pname, shopCode: sc, shop: sn, qty: Math.ceil(qty - 1e-9), unit: capUnit(S(r, 'unit')), note: S(r, 'note'), type, file: name, at });
         }
       });
+      if (fracN) notes.push({ at: '(cả file)', text: fracN + ' ô số lượng là số lẻ (vd 16,247) – tool làm tròn lên số nguyên, tổng tăng thêm ' + (Math.round(fracUp * 10) / 10) + ' so với số trong file', prod: '', ok: true });
       return { name, rows, notes };
     }
     function merge() {
