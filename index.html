@@ -1137,6 +1137,14 @@ function numV(v) {
 }
 /** Ô số lượng: ô kiểu số giữ nguyên là số (không đổi thành chữ rồi đọc lại: "16.247" sẽ bị hiểu là 16 nghìn 247); ô chữ thì cắt khoảng trắng. */
 function qcell(v) { if (typeof v === 'number') return v; return v == null ? '' : String(v).trim(); }
+/** Ô gộp dọc (merge) trong cột mã shop / tên shop: Excel chỉ lưu giá trị ở ô đầu, các dòng dưới hiển thị cùng giá trị -> điền xuống để dòng nào cũng có. */
+function fillMerged(aoa, cols) {
+  (aoa.merges || []).forEach((m) => {
+    if (!(m.e.r > m.s.r) || !cols.includes(m.s.c)) return;
+    const v = (aoa[m.s.r] || [])[m.s.c]; if (v === '' || v == null) return;
+    for (let r = m.s.r + 1; r <= m.e.r; r++) { const row = aoa[r] || (aoa[r] = []); if (row[m.s.c] === '' || row[m.s.c] == null) row[m.s.c] = v; }
+  });
+}
 /** Giờ nộp -> số phút trong ngày; null nếu không có */
 function parseMinutes(v) {
   if (v == null || v === '') return null;
@@ -1194,7 +1202,7 @@ function parseSurvey(kind, aoa, defaultShop) {
 /** Đọc file đặt hàng theo form chuẩn của shop (sheet HÀNG THƯỜNG, cột Mã Sản Phẩm / Tên Sản Phẩm / Mã Shop / Tên Shop / Số Lượng Đặt Thêm / Đơn Vị Tính / Ghi Chú).
  *  sheets: [{ name, aoa }]. Chỉ xử lý sheet HÀNG THƯỜNG, sheet CẮT LIỀU được đếm để báo, không đưa vào tính toán. */
 const FORM_COLS = {
-  code: ['mã sản phẩm', 'ma san pham', 'mã hàng', 'msp', 'mã sp'], name: ['tên sản phẩm', 'ten san pham', 'tên hàng'], shopCode: ['mã shop', 'ma shop'], shop: ['tên shop', 'ten shop'],
+  code: ['mã sản phẩm', 'ma san pham', 'mã hàng', 'msp', 'mã sp'], name: ['tên sản phẩm', 'ten san pham', 'tên hàng'], shopCode: ['mã shop', 'ma shop', 'mã cửa hàng', 'mã ch'], shop: ['tên shop', 'ten shop', 'tên cửa hàng', 'tên ch'],
   qty: ['số lượng đặt thêm', 'so luong dat them', 'số lượng đặt', 'sl đặt thêm'], unit: ['đơn vị tính', 'đvt'], note: ['ghi chú'],
 };
 function formHeader(aoa) {
@@ -1250,6 +1258,7 @@ function parseOrderForm(sheets) {
   for (const s of cand) {
     const aoa = s.aoa, fh = formHeader(aoa), h = fh >= 0 ? fh : headlessForm(aoa), idx = {}, type = typeOf(s);
     if (fh >= 0) { const head = aoa[h].map(norm); for (const k in FORM_COLS) idx[k] = head.findIndex((c) => FORM_COLS[k].includes(c)); } else Object.assign(idx, FORM_POS);
+    if (fh >= 0) fillMerged(aoa, [idx.shopCode, idx.shop].filter((i) => i >= 0));
     const S = (r, k) => (idx[k] >= 0 && r[idx[k]] != null ? String(r[idx[k]]).trim() : '');
     let n = 0;
     for (let i = h + 1; i < aoa.length; i++) {
@@ -2862,7 +2871,7 @@ const REPORT_PROMPT = "# VAI TRÒ & NGUYÊN TẮC BẮT BUỘC\nBạn là \"Phar
       if (typeof XLSX === 'undefined') { reject(new Error('Chưa tải được thư viện đọc Excel. Kiểm tra mạng.')); return; }
       const rd = new FileReader();
       rd.onerror = () => reject(new Error('Không đọc được file này.'));
-      rd.onload = () => { try { if (/\.(csv|tsv|txt)$/i.test(file.name)) { const x = parseDelimited(decodeText(rd.result)); x.sheetName = file.name; resolve([x]); return; } const wb = XLSX.read(new Uint8Array(rd.result), XLSX_FAST); resolve(wb.SheetNames.map((n) => { const x = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: '', raw: true }); x.sheetName = n; return x; })); } catch (e) { reject(e); } };
+      rd.onload = () => { try { if (/\.(csv|tsv|txt)$/i.test(file.name)) { const x = parseDelimited(decodeText(rd.result)); x.sheetName = file.name; resolve([x]); return; } const wb = XLSX.read(new Uint8Array(rd.result), XLSX_FAST); resolve(wb.SheetNames.map((n) => { const x = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: '', raw: true }); x.sheetName = n; x.merges = wb.Sheets[n]['!merges'] || []; return x; })); } catch (e) { reject(e); } };
       rd.readAsArrayBuffer(file);
     });
   }
@@ -3662,6 +3671,7 @@ const REPORT_PROMPT = "# VAI TRÒ & NGUYÊN TẮC BẮT BUỘC\nBạn là \"Phar
       use.forEach((a) => {
         const h = formHeader(a), head = a[h].map(norm), idx = {}, type = sheetType(String(a.sheetName || '')) || 'normal';
         for (const k in FORM_COLS) idx[k] = head.findIndex((c) => FORM_COLS[k].includes(c));
+        fillMerged(a, [idx.shopCode, idx.shop].filter((i) => i >= 0));
         const S = (r, k) => (idx[k] >= 0 && r[idx[k]] != null ? String(r[idx[k]]).trim() : '');
         for (let i = h + 1; i < a.length; i++) {
           const r = a[i] || []; let code = fixCode(S(r, 'code')), pname = S(r, 'name');
@@ -3684,8 +3694,11 @@ const REPORT_PROMPT = "# VAI TRÒ & NGUYÊN TẮC BẮT BUỘC\nBạn là \"Phar
     }
     function merge() {
       const N = new Map(), C = new Map(), shopFiles = new Map(), fills = new Map(); let dupN = 0;
+      const nameBy = new Map(); T.files.filter((f) => !f.err).forEach((f) => f.rows.forEach((x) => { if (x.shopCode && x.shop && !nameBy.has(x.shopCode)) nameBy.set(x.shopCode, x.shop); }));
       T.files.filter((f) => !f.err).forEach((f) => {
-        f.rows.forEach((r0) => {
+        f.rows.forEach((r00) => {
+          let r0 = r00; // tên shop trống nhưng cùng mã shop có tên ở dòng/file khác (ô gộp, chỉ gõ tên ở dòng đầu) -> lấy tên đó, không để trống
+          if (!r00.shop && r00.shopCode && nameBy.has(r00.shopCode)) { r0 = Object.assign({}, r00, { shop: nameBy.get(r00.shopCode) }); const kk = 'n|' + r00.shopCode + '|' + f.name; if (!fills.has(kk)) fills.set(kk, { file: f.name, code: r00.shopCode, name: r0.shop, addC: false, addN: true, fixN: false, from: r00.shopCode + ' (tên trống)' }); }
           // mã shop / tên shop theo file chia shop: thiếu mã -> tra theo tên; thiếu tên hoặc tên chưa chuẩn -> lấy tên chuẩn theo mã
           let r = r0;
           if (ASM) {
@@ -3707,8 +3720,9 @@ const REPORT_PROMPT = "# VAI TRÒ & NGUYÊN TẮC BẮT BUỘC\nBạn là \"Phar
       });
       const multi = [...shopFiles.entries()].filter(([, s]) => s.size > 1);
       const sortF = (a, b) => (a.shopCode < b.shopCode ? -1 : a.shopCode > b.shopCode ? 1 : a.code < b.code ? -1 : 1);
+      const noName = [...new Set([...N.values(), ...C.values()].filter((x) => !x.shop && x.shopCode).map((x) => x.shopCode))];
       const lostOf = (x) => (x.type === 'cut' ? 0 : x.srcs.reduce((a, y) => a + y.qty, 0) - x.qty), dups = [...N.values(), ...C.values()].filter((x) => x.srcs.length > 1).sort((a, b) => lostOf(b) - lostOf(a) || (a.shopCode < b.shopCode ? -1 : 1));
-      T.merged = { normal: [...N.values()].sort(sortF), cut: [...C.values()].sort(sortF), shops: shopFiles.size, multi, dupN, fills: [...fills.values()], dups, lostOf };
+      T.merged = { normal: [...N.values()].sort(sortF), cut: [...C.values()].sort(sortF), shops: shopFiles.size, multi, dupN, fills: [...fills.values()], dups, lostOf, noName };
     }
     const fmt = (n) => Number(n || 0).toLocaleString('vi-VN');
     function render() {
@@ -3733,9 +3747,10 @@ const REPORT_PROMPT = "# VAI TRÒ & NGUYÊN TẮC BẮT BUỘC\nBạn là \"Phar
       const w = []; if (M.multi.length) w.push('<b>' + M.multi.length + ' shop có trong nhiều file</b> (có thể 2 ASM cùng gửi, hoặc nạp trùng file): ' + M.multi.slice(0, 12).map(([s, fs]) => esc(s) + ' (' + [...fs].length + ' file)').join(', ') + (M.multi.length > 12 ? '…' : '') + '. Hàng thường trùng mã đã lấy dòng SL cao nhất, cắt liều đã cộng lại.');
       if (ASM) { const R0 = asmReport(M); if (R0.noKvL.length) w.push('<b>' + R0.noKvL.length + ' ASM chưa có mã KV</b> (không có trong danh sách khu vực' + (ASM.kvFromFile ? ' của file chia shop' : '') + '): ' + R0.noKvL.map(esc).join(', ') + '.'); if (R0.noneL.length) w.push('<b>' + R0.noneL.length + ' ASM chưa có mã đặt hàng</b>: ' + R0.noneL.map(esc).join(', ') + '.'); }
       if (!ASM) w.push('<b>Chưa nạp file chia shop ASM</b> – cột ASM trong file xuất sẽ để trống. Chọn file Mtr_Chia_shop tháng này ở ô phía trên.');
-      if (M.fills.length) { const fc = M.fills.filter((x) => x.addC).length, fn = M.fills.filter((x) => x.addN).length, fx = M.fills.filter((x) => x.fixN).length; w.push('<b>Tool đã tự sửa theo file chia shop</b>: ' + [fc ? 'điền ' + fc + ' mã shop còn thiếu' : '', fn ? 'điền ' + fn + ' tên shop còn thiếu' : '', fx ? 'chuẩn hoá ' + fx + ' tên shop theo mã shop' : ''].filter(Boolean).join(', ') + ' – ' + M.fills.slice(0, 10).map((x) => esc(x.from) + ' → ' + esc((x.code || '?') + ' ' + (x.name || ''))).join('; ') + (M.fills.length > 10 ? '…' : '') + '.'); }
+      if (M.fills.length) { const fc = M.fills.filter((x) => x.addC).length, fn = M.fills.filter((x) => x.addN).length, fx = M.fills.filter((x) => x.fixN).length; w.push('<b>Tool đã tự điền / chuẩn hoá mã–tên shop</b> (theo file chia shop hoặc theo dòng khác cùng mã shop): ' + [fc ? 'điền ' + fc + ' mã shop còn thiếu' : '', fn ? 'điền ' + fn + ' tên shop còn thiếu' : '', fx ? 'chuẩn hoá ' + fx + ' tên shop theo mã shop' : ''].filter(Boolean).join(', ') + ' – ' + M.fills.slice(0, 10).map((x) => esc(x.from) + ' → ' + esc((x.code || '?') + ' ' + (x.name || ''))).join('; ') + (M.fills.length > 10 ? '…' : '') + '.'); }
       if (ASM && moved.size) w.push('<b>' + moved.size + ' shop chưa có ASM trong file chia shop</b> (shop mới / pending) – tool lấy ASM theo file đặt hàng gửi lên: ' + [...moved.values()].slice(0, 12).map((m) => esc(m.shop) + ' → ' + esc(m.to) + (m.from ? ' (file chia shop ghi "' + esc(m.from) + '")' : '')).join(', ') + (moved.size > 12 ? '…' : '') + '.');
       if (!ASM) { /* đã báo ở trên */ } else if (noAsm.size) w.push('<b>' + noAsm.size + ' shop chưa dò được ASM</b> (không có trong file chia shop' + (ASM && ASM.src ? ' ' + esc(ASM.src) : '') + ', cột ASM để trống): ' + [...noAsm.entries()].slice(0, 12).map(([c, n]) => esc(c + (n && n !== c ? ' ' + n : ''))).join(', ') + (noAsm.size > 12 ? '…' : '') + '. Nạp file chia shop mới hơn nếu có.');
+      if (M.noName.length) w.push('<b>' + M.noName.length + ' shop không có tên shop trong file nguồn</b> (tool để trống, không tự đặt tên): ' + M.noName.slice(0, 12).map((c) => esc(c)).join(', ') + (M.noName.length > 12 ? '…' : '') + '. Có thể điền tên shop ở file nguồn rồi nạp lại, hoặc nạp file chia shop có shop mới.');
       const fst = ok.map((f) => { const q = f.rows.reduce((a, r) => a + r.qty, 0); return { f, n: f.rows.length, avg: f.rows.length ? q / f.rows.length : 0, big: f.rows.filter((r) => r.qty >= 1000).sort((a, b) => b.qty - a.qty) }; });
       const favg = fst.filter((x) => x.n >= 30).map((x) => x.avg).sort((a, b) => a - b), fmed = favg.length ? favg[favg.length >> 1] : 0;
       const oddL = fst.filter((x) => x.big.length || (fmed && x.n >= 30 && x.avg > Math.max(20, fmed * 5))), oddSet = new Set(oddL.map((x) => x.f.name));
