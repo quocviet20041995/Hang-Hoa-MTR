@@ -3560,7 +3560,8 @@ const REPORT_PROMPT = "# VAI TRÒ & NGUYÊN TẮC BẮT BUỘC\nBạn là \"Phar
       '<div class="panel rescard" id="teamRes" hidden><div class="cardhead"><div><h3>Tổng hợp theo file ASM</h3><span class="note">Hàng thường gộp hàng thường, cắt liều gộp cắt liều. Cùng shop + cùng mã: hàng thường lấy dòng số lượng cao nhất, cắt liều cộng lại.</span></div>' +
       '<div class="actions"><span class="msg" id="teamMsg" role="status"></span><button class="btn" id="teamXls" type="button">Tải file gộp toàn miền (Excel)</button></div></div>' +
       '<div class="tablewrap" style="max-height:420px"><table><thead><tr><th>File</th><th>ASM</th><th class="n">Số shop</th><th class="n">Dòng hàng thường</th><th class="n">Dòng cắt liều</th><th class="n">Tổng SL</th><th>Ghi chú</th></tr></thead><tbody id="teamBody"></tbody></table></div>' +
-      '<details class="optdet" id="teamDropW" hidden><summary><span class="chev"></span><b>Dòng bị bỏ / tool đã sửa</b> <span class="note" id="teamDropSum"></span></summary><div class="optbody"><div class="tablewrap" style="max-height:300px"><table><thead><tr><th>File</th><th>Sheet · dòng</th><th>Nội dung</th><th>Sản phẩm</th></tr></thead><tbody id="teamDropBody"></tbody></table></div></div></details></div>';
+      '<details class="optdet" id="teamDropW" hidden><summary><span class="chev"></span><b>Dòng bị bỏ / tool đã sửa</b> <span class="note" id="teamDropSum"></span></summary><div class="optbody"><div class="tablewrap" style="max-height:300px"><table><thead><tr><th>File</th><th>Sheet · dòng</th><th>Nội dung</th><th>Sản phẩm</th></tr></thead><tbody id="teamDropBody"></tbody></table></div></div></details>' +
+      '<details class="optdet" id="teamDupW" hidden><summary><span class="chev"></span><b>Dòng trùng đã gộp</b> <span class="note" id="teamDupSum"></span></summary><div class="optbody"><div class="tablewrap" style="max-height:340px"><table><thead><tr><th>Shop</th><th>Sản phẩm</th><th>Nguồn (file · sheet dòng · SL)</th><th>Cách gộp</th><th class="n">SL sau gộp</th></tr></thead><tbody id="teamDupBody"></tbody></table></div></div></details></div>';
     /* ---- Dò ASM theo mã shop / tên shop từ file chia shop người dùng nạp (đổi theo tháng, nhớ lại trong trình duyệt) ---- */
     const AK = 'mtr_team_asm';
     const codeKey = (v) => { const d = String(v == null ? '' : v).replace(/\.0+$/, '').replace(/\D/g, '').replace(/^0+/, ''); return d.length >= 3 ? d : ''; };
@@ -3647,11 +3648,15 @@ const REPORT_PROMPT = "# VAI TRÒ & NGUYÊN TẮC BẮT BUỘC\nBạn là \"Phar
     }
     const sheetType = (n) => (/cắt\s*liều/i.test(n) ? 'cut' : /hàng\s*thường/i.test(n) ? 'normal' : '');
     /** Đọc 1 file ASM: chỉ lấy sheet HÀNG THƯỜNG / CẮT LIỀU (bỏ các sheet phụ như Ngày đảm bảo, Loại...). */
-    function parseTeamFile(name, aoas) {
-      let use = aoas.filter((a) => sheetType(String(a.sheetName || '')) && formHeader(a) >= 0);
-      if (!use.length) use = aoas.filter((a) => formHeader(a) >= 0).slice(0, 1); // file không đặt tên sheet chuẩn: lấy sheet form đầu tiên là hàng thường
+    function parseTeamFile(name, aoas, opts) {
+      const split = !!(opts && opts.split); // file gộp nhiều shop (mỗi sheet 1 shop): sheet không tên chuẩn là hàng thường, sheet "cắt liều" là cắt liều
+      let use = split ? aoas.filter((a) => formHeader(a) >= 0) : aoas.filter((a) => sheetType(String(a.sheetName || '')) && formHeader(a) >= 0), fallback = false;
+      if (!use.length) { use = aoas.filter((a) => formHeader(a) >= 0).slice(0, 1); fallback = true; } // file không đặt tên sheet chuẩn: lấy sheet form đầu tiên là hàng thường
       if (!use.length) return { name, err: 'Không thấy sheet đúng form (cột Mã Sản Phẩm, Tên Sản Phẩm, Số Lượng Đặt Thêm)' };
       const rows = [], notes = [];
+      if (fallback) aoas.filter((a) => formHeader(a) >= 0 && !use.includes(a)).forEach((a) => { // sheet đúng form nhưng không đọc: báo rõ, không im lặng
+        const h = formHeader(a), q = a[h].map(norm).findIndex((c) => FORM_COLS.qty.includes(c)), n = a.slice(h + 1).filter((r) => numV((r || [])[q]) > 0).length;
+        if (n) notes.push({ at: String(a.sheetName || ''), text: 'Bỏ cả sheet (' + n + ' dòng có số lượng): tên sheet không phải HÀNG THƯỜNG / CẮT LIỀU nên không đọc', prod: '' }); });
       use.forEach((a) => {
         const h = formHeader(a), head = a[h].map(norm), idx = {}, type = sheetType(String(a.sheetName || '')) || 'normal';
         for (const k in FORM_COLS) idx[k] = head.findIndex((c) => FORM_COLS[k].includes(c));
@@ -3668,7 +3673,7 @@ const REPORT_PROMPT = "# VAI TRÒ & NGUYÊN TẮC BẮT BUỘC\nBạn là \"Phar
           if (!sc && !sn) { notes.push({ at, text: 'Bỏ: thiếu mã shop và tên shop', prod }); continue; }
           if (!pname) { pname = catName(code); if (pname) notes.push({ at, text: 'Thiếu tên, lấy theo danh mục', prod: code + ' - ' + pname, ok: true }); }
           if (!(qty > 0)) { notes.push({ at, text: 'Thiếu số lượng, điền 1', prod, ok: true }); qty = 1; }
-          rows.push({ code, name: pname, shopCode: sc, shop: sn, qty: Math.ceil(qty - 1e-9), unit: capUnit(S(r, 'unit')), note: S(r, 'note'), type, file: name });
+          rows.push({ code, name: pname, shopCode: sc, shop: sn, qty: Math.ceil(qty - 1e-9), unit: capUnit(S(r, 'unit')), note: S(r, 'note'), type, file: name, at });
         }
       });
       return { name, rows, notes };
@@ -3690,14 +3695,16 @@ const REPORT_PROMPT = "# VAI TRÒ & NGUYÊN TẮC BẮT BUỘC\nBạn là \"Phar
           }
           const shopKey = r.shopCode || norm(r.shop); if (!shopFiles.has(shopKey)) shopFiles.set(shopKey, new Set()); shopFiles.get(shopKey).add(f.name);
           const k = shopKey + '\u0000' + r.code, M = r.type === 'cut' ? C : N, o = M.get(k);
-          if (!o) { M.set(k, Object.assign({}, r)); return; }
-          if (r.type === 'cut') o.qty += r.qty; else { dupN++; if (r.qty > o.qty) Object.assign(o, r); }
+          if (!o) { M.set(k, Object.assign({}, r, { srcs: [{ file: r.file, at: r.at, qty: r.qty }] })); return; }
+          o.srcs.push({ file: r.file, at: r.at, qty: r.qty });
+          if (r.type === 'cut') o.qty += r.qty; else { dupN++; if (r.qty > o.qty) { const sr = o.srcs; Object.assign(o, r); o.srcs = sr; } }
           if (!o.shop && r.shop) o.shop = r.shop; if (!o.name && r.name) o.name = r.name; if (!o.unit && r.unit) o.unit = r.unit;
         });
       });
       const multi = [...shopFiles.entries()].filter(([, s]) => s.size > 1);
       const sortF = (a, b) => (a.shopCode < b.shopCode ? -1 : a.shopCode > b.shopCode ? 1 : a.code < b.code ? -1 : 1);
-      T.merged = { normal: [...N.values()].sort(sortF), cut: [...C.values()].sort(sortF), shops: shopFiles.size, multi, dupN, fills: [...fills.values()] };
+      const lostOf = (x) => (x.type === 'cut' ? 0 : x.srcs.reduce((a, y) => a + y.qty, 0) - x.qty), dups = [...N.values(), ...C.values()].filter((x) => x.srcs.length > 1).sort((a, b) => lostOf(b) - lostOf(a) || (a.shopCode < b.shopCode ? -1 : 1));
+      T.merged = { normal: [...N.values()].sort(sortF), cut: [...C.values()].sort(sortF), shops: shopFiles.size, multi, dupN, fills: [...fills.values()], dups, lostOf };
     }
     const fmt = (n) => Number(n || 0).toLocaleString('vi-VN');
     function render() {
@@ -3725,6 +3732,11 @@ const REPORT_PROMPT = "# VAI TRÒ & NGUYÊN TẮC BẮT BUỘC\nBạn là \"Phar
       if (M.fills.length) { const fc = M.fills.filter((x) => x.addC).length, fn = M.fills.filter((x) => x.addN).length, fx = M.fills.filter((x) => x.fixN).length; w.push('<b>Tool đã tự sửa theo file chia shop</b>: ' + [fc ? 'điền ' + fc + ' mã shop còn thiếu' : '', fn ? 'điền ' + fn + ' tên shop còn thiếu' : '', fx ? 'chuẩn hoá ' + fx + ' tên shop theo mã shop' : ''].filter(Boolean).join(', ') + ' – ' + M.fills.slice(0, 10).map((x) => esc(x.from) + ' → ' + esc((x.code || '?') + ' ' + (x.name || ''))).join('; ') + (M.fills.length > 10 ? '…' : '') + '.'); }
       if (ASM && moved.size) w.push('<b>' + moved.size + ' shop chưa có ASM trong file chia shop</b> (shop mới / pending) – tool lấy ASM theo file đặt hàng gửi lên: ' + [...moved.values()].slice(0, 12).map((m) => esc(m.shop) + ' → ' + esc(m.to) + (m.from ? ' (file chia shop ghi "' + esc(m.from) + '")' : '')).join(', ') + (moved.size > 12 ? '…' : '') + '.');
       if (!ASM) { /* đã báo ở trên */ } else if (noAsm.size) w.push('<b>' + noAsm.size + ' shop chưa dò được ASM</b> (không có trong file chia shop' + (ASM && ASM.src ? ' ' + esc(ASM.src) : '') + ', cột ASM để trống): ' + [...noAsm.entries()].slice(0, 12).map(([c, n]) => esc(c + (n && n !== c ? ' ' + n : ''))).join(', ') + (noAsm.size > 12 ? '…' : '') + '. Nạp file chia shop mới hơn nếu có.');
+      const fst = ok.map((f) => { const q = f.rows.reduce((a, r) => a + r.qty, 0); return { f, n: f.rows.length, avg: f.rows.length ? q / f.rows.length : 0, big: f.rows.filter((r) => r.qty >= 1000).sort((a, b) => b.qty - a.qty) }; });
+      const favg = fst.filter((x) => x.n >= 30).map((x) => x.avg).sort((a, b) => a - b), fmed = favg.length ? favg[favg.length >> 1] : 0;
+      const oddL = fst.filter((x) => x.big.length || (fmed && x.n >= 30 && x.avg > Math.max(20, fmed * 5))), oddSet = new Set(oddL.map((x) => x.f.name));
+      if (oddL.length) w.push('<b>' + oddL.length + ' file có số lượng bất thường</b> (có dòng ≥ 1.000 hoặc SL trung bình mỗi dòng cao gấp nhiều lần các file khác) – hãy mở file nguồn kiểm tra cột "Số Lượng Đặt Thêm": ' + oddL.slice(0, 6).map((x) => esc(x.f.name) + ' (TB ' + (Math.round(x.avg * 10) / 10) + ' SL/dòng' + (x.big.length ? '; ' + x.big.length + ' dòng ≥ 1.000, lớn nhất ' + fmt(x.big[0].qty) + ' – ' + esc((x.big[0].code + ' ' + x.big[0].name).slice(0, 40)) + ' · shop ' + esc(x.big[0].shopCode || x.big[0].shop) : '') + ')').join('; ') + (oddL.length > 6 ? '…' : '') + '. Tool không tự sửa số lượng; dòng nào sai thì sửa ở file nguồn rồi nạp lại.');
+      M.oddRows = oddL.flatMap((x) => x.big);
       const bad = T.files.filter((f) => f.err); if (bad.length) w.push('<b>' + bad.length + ' file không đọc được</b>: ' + bad.map((f) => esc(f.name)).join(', '));
       $('teamWarn').hidden = !w.length; $('teamWarn').innerHTML = w.join('<br>');
       $('teamRes').hidden = false;
@@ -3735,10 +3747,13 @@ const REPORT_PROMPT = "# VAI TRÒ & NGUYÊN TẮC BẮT BUỘC\nBạn là \"Phar
       $('teamAsmFoot').innerHTML = '<tr style="font-weight:700"><td></td><td>TOÀN MIỀN</td><td class="n">' + (R.tot ? R.sh + '/' + R.tot : R.sh) + '</td><td class="n">' + fmt(R.n) + '</td><td class="n">' + fmt(R.c) + '</td><td class="n">' + fmt(R.n + R.c) + '</td><td class="n">' + fmt(R.q) + '</td><td></td></tr>';
       $('teamBody').innerHTML = ok.map((f) => { const n = f.rows.filter((r) => r.type !== 'cut'), c = f.rows.filter((r) => r.type === 'cut'), sh = new Set(f.rows.map((r) => r.shopCode || r.shop)); const drop = f.notes.filter((x) => !x.ok).length, fix = f.notes.filter((x) => x.ok).length;
         const asms = [...new Set(f.rows.map((r) => cache.get(r.shopCode + '\u0000' + r.shop) || asmOf(r.shopCode, r.shop)).filter(Boolean))];
-        return '<tr><td class="src">' + esc(f.name) + '</td><td>' + (asms.length ? esc(asms.slice(0, 3).join(', ')) + (asms.length > 3 ? ' +' + (asms.length - 3) : '') : '<span class="note">—</span>') + '</td><td class="n">' + sh.size + '</td><td class="n">' + fmt(n.length) + '</td><td class="n">' + fmt(c.length) + '</td><td class="n">' + fmt(sumQ(f.rows)) + '</td><td>' + (drop ? pill('u', 'Bỏ ' + drop + ' dòng') + ' ' : '') + (fix ? pill('w', 'Sửa ' + fix + ' ô') : drop ? '' : '<span class="note">OK</span>') + '</td></tr>'; }).join('');
+        return '<tr><td class="src">' + esc(f.name) + '</td><td>' + (asms.length ? esc(asms.slice(0, 3).join(', ')) + (asms.length > 3 ? ' +' + (asms.length - 3) : '') : '<span class="note">—</span>') + '</td><td class="n">' + sh.size + '</td><td class="n">' + fmt(n.length) + '</td><td class="n">' + fmt(c.length) + '</td><td class="n">' + fmt(sumQ(f.rows)) + '</td><td>' + (oddSet.has(f.name) ? pill('u', 'SL bất thường') + ' ' : '') + (drop ? pill('u', 'Bỏ ' + drop + ' dòng') + ' ' : '') + (fix ? pill('w', 'Sửa ' + fix + ' ô') : drop ? '' : '<span class="note">OK</span>') + '</td></tr>'; }).join('');
       const notes = ok.flatMap((f) => f.notes.map((x) => Object.assign({ file: f.name }, x)));
       $('teamDropW').hidden = !notes.length; $('teamDropSum').textContent = '· bỏ ' + notes.filter((x) => !x.ok).length + ' dòng, sửa ' + notes.filter((x) => x.ok).length + ' ô';
       $('teamDropBody').innerHTML = notes.slice(0, 500).map((x) => '<tr><td class="src">' + esc(x.file) + '</td><td class="note">' + esc(x.at) + '</td><td>' + (x.ok ? '' : '<b style="color:var(--urgent)">') + esc(x.text) + (x.ok ? '' : '</b>') + '</td><td class="note">' + esc(x.prod) + '</td></tr>').join('');
+      const D = M.dups, lostAll = D.reduce((a, x) => a + M.lostOf(x), 0); $('teamDupW').hidden = !D.length;
+      $('teamDupSum').textContent = '· ' + fmt(D.length) + ' cặp shop + mã có từ 2 dòng nguồn trở lên; hàng thường lấy SL lớn nhất nên ít hơn cộng thẳng ' + fmt(lostAll) + ' SL' + (D.length > 500 ? ' (hiện 500 dòng đầu, đủ danh sách trong file Excel)' : '');
+      $('teamDupBody').innerHTML = D.slice(0, 500).map((x) => '<tr><td class="src">' + esc((x.shopCode ? x.shopCode + ' ' : '') + x.shop) + '</td><td>' + esc(x.code + ' - ' + x.name) + '</td><td class="note">' + x.srcs.map((y) => esc(y.file) + ' · ' + esc(y.at) + ' · <b>SL ' + y.qty + '</b>').join('<br>') + '</td><td>' + (x.type === 'cut' ? 'Cắt liều: cộng' : 'Hàng thường: lấy lớn nhất') + '</td><td class="n"><b>' + fmt(x.qty) + '</b></td></tr>').join('');
     }
     async function load(files) {
       if (typeof XLSX === 'undefined') { $('teamMsg').textContent = 'Chưa tải được thư viện đọc Excel. Kiểm tra mạng.'; return; }
@@ -3746,7 +3761,9 @@ const REPORT_PROMPT = "# VAI TRÒ & NGUYÊN TẮC BẮT BUỘC\nBạn là \"Phar
       for (const f of list) {
         i++; busy('Đang đọc file ' + i + '/' + list.length + ': ' + f.name);
         await new Promise((r) => setTimeout(r, 30));
-        try { const p = parseTeamFile(f.name, await readAoas(f)); const d = T.files.findIndex((x) => x.name === f.name); if (d >= 0) T.files.splice(d, 1); T.files.push(p); }
+        try { const aoas = await readAoas(f), parts = aoas.some((a) => /hàng\s*thường/i.test(String(a.sheetName || ''))) ? null : splitOrderBook(aoas, f.name);
+          let p; if (parts) { const ps = parts.map((x) => parseTeamFile(f.name, x.aoas, { split: true })), okp = ps.filter((x) => !x.err); p = okp.length ? { name: f.name, rows: okp.flatMap((x) => x.rows), notes: okp.flatMap((x) => x.notes), split: parts.length } : ps[0]; } else p = parseTeamFile(f.name, aoas);
+          const d = T.files.findIndex((x) => x.name === f.name); if (d >= 0) T.files.splice(d, 1); T.files.push(p); }
         catch (e) { T.files.push({ name: f.name, err: 'Không mở được file: ' + (e.message || e) }); }
       }
       busy('Đang gộp dữ liệu…'); await new Promise((r) => setTimeout(r, 30)); render(); idle();
@@ -3775,6 +3792,10 @@ const REPORT_PROMPT = "# VAI TRÒ & NGUYÊN TẮC BẮT BUỘC\nBạn là \"Phar
         asmRows.push({ i: '', a: 'TOÀN MIỀN', sh: R.tot ? R.sh + '/' + R.tot : R.sh, n: R.n, c: R.c, t: R.n + R.c, q: R.q, note: '' });
         const wb = await bookFor(M.normal, M.cut, [['Tổng hợp theo file ASM', [['File', 'file', 50], ['Số shop', 'shops', 9], ['Dòng hàng thường', 'n', 15], ['Dòng cắt liều', 'c', 13], ['Tổng SL', 'q', 11], ['Dòng bị bỏ', 'drop', 11]], byFile],
           ['Báo cáo theo ASM', [['STT', 'i', 6], ['ASM', 'a', 34], ['Shop đặt hàng', 'sh', 14], ['Số mã hàng thường', 'n', 17], ['Số mã cắt liều', 'c', 15], ['Tổng số mã', 't', 12], ['Tổng SL đặt', 'q', 12], ['Ghi chú', 'note', 30]], asmRows]]);
+        if (M.dups.length) plainSheet(wb, 'Dòng trùng đã gộp', [['Mã shop', 'sc', 10], ['Tên shop', 'sn', 34], ['Mã SP', 'code', 11], ['Tên SP', 'name', 36], ['Cách gộp', 'rule', 24], ['Nguồn (file · sheet dòng · SL)', 'src', 80], ['Tổng SL các dòng nguồn', 'sum', 14], ['SL sau gộp', 'q', 11], ['Chênh lệch', 'diff', 11]],
+          M.dups.map((x) => { const sum = x.srcs.reduce((a, y) => a + y.qty, 0); return { sc: x.shopCode, sn: x.shop, code: x.code, name: x.name, rule: x.type === 'cut' ? 'Cắt liều: cộng' : 'Hàng thường: lấy lớn nhất', src: x.srcs.map((y) => y.file + ' · ' + y.at + ' · SL ' + y.qty).join(' | '), sum, q: x.qty, diff: sum - x.qty }; }));
+        if ((M.oddRows || []).length) plainSheet(wb, 'SL bất thường (>=1000)', [['File', 'file', 44], ['Sheet · dòng', 'at', 22], ['Mã shop', 'sc', 10], ['Tên shop', 'sn', 34], ['Mã SP', 'code', 11], ['Tên SP', 'name', 36], ['SL', 'q', 10]],
+          M.oddRows.map((x) => ({ file: x.file, at: x.at, sc: x.shopCode, sn: x.shop, code: x.code, name: x.name, q: x.qty })));
         const fn = 'Dat_hang_toan_mien_' + stamp() + '.xlsx';
         await saveFile(fn, new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
         msg.textContent = 'Đã tạo ' + fn + ' · ' + fmt(M.normal.length) + ' dòng hàng thường, ' + fmt(M.cut.length) + ' dòng cắt liều.';
@@ -5650,6 +5671,7 @@ const REPORT_PROMPT = "# VAI TRÒ & NGUYÊN TẮC BẮT BUỘC\nBạn là \"Phar
   window.__tool = { state, loadFile, exportData, refreshReport };
 })();
 </script>
+
 
 
 </body></html>
